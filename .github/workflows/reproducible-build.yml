@@ -9,35 +9,57 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run Go tests
+        run: go test ./internal/...
+
+      - name: Compile WASM entrypoint
+        run: |
+          GOOS=js GOARCH=wasm go build \
+            -buildvcs=false \
+            -trimpath \
+            -ldflags='-buildid=' \
+            -o /tmp/svca-inescapavel-compile-check.wasm \
+            ./src
+
       - name: Validate required scripts
         run: |
           test -f ./build.sh
           test -f ./verify.sh
-          chmod +x ./build.sh ./verify.sh
+          test -f ./evidence_pack.sh
+          test -f ./scripts/behavior_test.mjs
+          chmod +x ./build.sh ./verify.sh ./evidence_pack.sh ./scripts/behavior_test.mjs
 
-      - name: First deterministic build
+      - name: Generate ephemeral signing key
+        run: |
+          mkdir -p capsule
+          openssl genpkey -algorithm ED25519 -out capsule/private.pem
+          openssl pkey -in capsule/private.pem -pubout -out capsule/pubkey.pem
+
+      - name: First deterministic signed build
         run: |
           ./build.sh
           ./verify.sh
+          node scripts/behavior_test.mjs build/module.wasm
 
       - name: Store reference hashes
-        run: |
-          sha256sum build/module.wasm > expected.hash
-          sha256sum build/manifest.sha256 >> expected.hash
-          sha256sum build/signature.bin >> expected.hash
+        run: find build -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > expected.hash
 
-      - name: Fresh rebuild
+      - name: Fresh signed rebuild
         run: |
           rm -rf build
           ./build.sh
           ./verify.sh
+          node scripts/behavior_test.mjs build/module.wasm
 
       - name: Compute second hashes
-        run: |
-          sha256sum build/module.wasm > actual.hash
-          sha256sum build/manifest.sha256 >> actual.hash
-          sha256sum build/signature.bin >> actual.hash
+        run: find build -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > actual.hash
 
       - name: Compare hashes
         run: diff expected.hash actual.hash
-⚠️ python - <<'PY'\nimport yaml, pathlib\np=pathlib.Path('.github/workflows/reproducible-
+
+      - name: Build evidence pack
+        run: ./evidence_pack.sh
