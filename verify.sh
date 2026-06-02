@@ -17,32 +17,42 @@ test -f "$MANIFEST_JSON"
 
 sha256sum --check "$MANIFEST_SHA"
 
-python - <<'PY'
-import hashlib
-import json
-from pathlib import Path
+if ! jq -e '
+  .schemaVersion == 1 and
+  .name == "svca-inescapavel" and
+  (.artifacts | type == "array") and
+  (.artifacts | length == 1) and
+  .artifacts[0].path == "build/module.wasm" and
+  (.artifacts[0].sha256 | type == "string") and
+  (.artifacts[0].sha256 | test("^[0-9a-f]{64}$"))
+' "$MANIFEST_JSON" > /dev/null; then
+  echo "ERROR: manifest.json schema inválido"
+  exit 1
+fi
 
-manifest = json.loads(Path("build/manifest.json").read_text(encoding="utf-8"))
-artifacts = manifest.get("artifacts", [])
-if len(artifacts) != 1:
-    raise SystemExit("manifest must contain exactly one artifact")
+EXPECTED_HASH="$(jq -r '.artifacts[0].sha256' "$MANIFEST_JSON")"
+ACTUAL_HASH="$(sha256sum "$MODULE" | cut -d ' ' -f 1)"
 
-artifact = artifacts[0]
-path = artifact.get("path")
-expected = artifact.get("sha256")
-if path != "build/module.wasm":
-    raise SystemExit(f"unexpected artifact path: {path!r}")
-
-actual = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-if actual != expected:
-    raise SystemExit("manifest.json sha256 does not match build/module.wasm")
-PY
+if [[ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]]; then
+  echo "ERROR: manifest.json sha256 mismatch"
+  echo "  expected: $EXPECTED_HASH"
+  echo "  actual:   $ACTUAL_HASH"
+  exit 1
+fi
 
 if [[ -f "$SIGNATURE" ]]; then
   test -f "$PUBLIC_KEY"
-  openssl pkeyutl -verify -rawin \
+  if ! openssl pkeyutl -verify -rawin \
     -pubin \
     -inkey "$PUBLIC_KEY" \
     -sigfile "$SIGNATURE" \
-    -in "$MANIFEST_JSON"
+    -in "$MANIFEST_JSON" > /dev/null 2>&1; then
+    echo "ERROR: assinatura Ed25519 inválida"
+    exit 1
+  fi
+  echo "OK: assinatura verificada com $PUBLIC_KEY"
+else
+  echo "INFO: nenhuma assinatura encontrada (modo não assinado)"
 fi
+
+echo "VERIFICATION PASSED"

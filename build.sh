@@ -8,10 +8,11 @@ BUILD_DIR="$ROOT_DIR/build"
 PRIVATE_KEY="$ROOT_DIR/capsule/private.pem"
 SIGNATURE="$BUILD_DIR/signature.bin"
 
+rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
-rm -f "$BUILD_DIR/module.wasm" "$BUILD_DIR/manifest.sha256" "$BUILD_DIR/manifest.json" "$SIGNATURE"
 
 GOOS=js GOARCH=wasm go build \
+  -buildvcs=false \
   -trimpath \
   -ldflags='-buildid=' \
   -o "$BUILD_DIR/module.wasm" \
